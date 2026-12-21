@@ -1,0 +1,42 @@
+name: ORIGIN 2187 tests
+on:
+  push:
+    paths:
+      - 'combat/**'
+      - '.github/workflows/game-tests.yml'
+  pull_request:
+    paths:
+      - 'combat/**'
+      - '.github/workflows/game-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  combat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Godot
+        run: |
+          version=$(tr -d '\r\n' < combat/.godot-version | sed 's/\.stable$/-stable/')
+          curl --fail --location --retry 3 "https://github.com/godotengine/godot-builds/releases/download/${version}/Godot_v${version}_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x "/tmp/godot/Godot_v${version}_linux.x86_64"
+          echo "/tmp/godot" >> "$GITHUB_PATH"
+          ln -s "/tmp/godot/Godot_v${version}_linux.x86_64" /tmp/godot/godot
+      - name: Import project
+        run: godot --headless --path combat --editor --import
+      - name: Stationary combat regression
+        run: godot --headless --path combat -s test.gd
+      - name: Active combat benchmark
+        if: always()
+        run: godot --headless --path combat -s active.gd
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: combat-test-results
+          path: |
+            combat/results.csv
+            combat/active.csv
+          retention-days: 7
