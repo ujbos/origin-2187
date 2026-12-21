@@ -1,0 +1,24 @@
+keys,ko,en
+BAY,서울 · 07 정비소,SEOUL / BAY 07
+ROAD,서쪽 교차로,West crossing
+EAST,동쪽 골목,East alley
+GUIDE,왼쪽 스틱 또는 방향키로 이동,Move with the left stick or WASD
+ROTATE,가로로 돌려 주세요,Rotate to landscape
+SIZE,크기,Size
+SIDE,좌우 전환,Swap side
+HEIGHT,높이,Height
+DONE,완료,Done
+FIGHT,정비소 방어,Defend Bay 07
+INTRO,정전이다! 드론 세 대가 정비소로 돌진한다.,Blackout! Three drones are closing in.
+TIP,붉은 경로를 피하고 멈춘 적에게 3연타!,Dodge red lanes. Strike three times during recovery!
+START,전투 시작,Start
+HIT,공격,Hit
+ROLL,회피,Dodge
+EMP,방전,Pulse
+WIN,정비소 방어 성공,Bay secured
+FAIL,정비복 전력 소진,Power depleted
+AGAIN,다시 도전,Retry
+HELP,공격 길게 · 회피 · 방전으로 주변 기절,Hold attack · Dodge · Pulse stuns nearby drones
+DOWN,격파,Down
+EVADE,회피 성공,Dodged
+DMG,받은 피해,Damage taken
