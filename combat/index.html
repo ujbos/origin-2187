@@ -1,208 +1,233 @@
-<!doctype html><html lang=ko><meta charset=utf-8><title>ORIGIN 2187 • 07</title>
-<meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
-<style>
-*{box-sizing:border-box;touch-action:none;user-select:none;-webkit-tap-highlight-color:transparent}
-body{margin:0;background:#040816;display:grid;place-items:center;height:100vh;height:100dvh;overflow:hidden;color:white;font:15px system-ui}
-main{width:min(100vw,177.777dvh);aspect-ratio:16/9;position:relative;isolation:isolate;overflow:hidden}
-canvas{width:100%;height:100%;image-rendering:pixelated;position:absolute;z-index:-2}
-main:after{position:absolute;inset:0;content:'';background:linear-gradient(#03031599,transparent 23%,transparent 80%,#0307167a);z-index:-1}
-header{display:flex;align-items:center;gap:8px;margin:2% 3%}
-#area,button,#guide,section{background:#071429ed;border:1px solid #72d4ee50;border-radius:10px;color:#ebf8ff;font-weight:700}
-#area{margin-right:auto;padding:7px 16px;border-left:3px solid #5ff6e2}
-b{font:900 italic 11px system-ui;letter-spacing:2px;color:#62f7e1;display:block}
-button{font:bold 15px system-ui;min-width:46px;min-height:44px;padding:6px;cursor:pointer}
-button:active,#done{background:#70f6db;color:#031321}
-#pad{position:absolute;left:5%;bottom:8%;width:17%;aspect-ratio:1;border-radius:50%;background:radial-gradient(#29557080,#04163090);border:2px solid #a8eaff99;box-shadow:0 0 0 5px #07122f77,inset 0 0 18px #50e3ff33;display:grid;place-items:center}
-#nub{width:43%;height:43%;border-radius:50%;background:linear-gradient(#c3fff8,#61bdda);border:2px solid #e0ffff;box-shadow:0 5px 14px #041222cc}
-#guide{position:absolute;bottom:7%;left:50%;transform:translateX(-50%);padding:8px 14px;font-size:14px;white-space:nowrap;pointer-events:none}
-section{position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);padding:14px;width:min(250px,46vw);box-shadow:0 0 0 200vmax #05091a77}
-section button{display:block;width:100%;margin:4px 0}aside{display:none}
-@media(orientation:portrait){aside{display:block;position:absolute;top:14%;font-size:18px;color:#93f4eb}header{transform:scale(.8);transform-origin:top left;width:119%}#guide{display:none}}
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<title>ORIGIN 2187 · District 07</title>
+		<style>
+html, body, #canvas {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
 
-#guide{display:none}#area{width:170px;font:700 13px system-ui}#health{height:4px;background:#59ffdb;margin-top:4px}
-#actions{position:absolute;right:4%;display:flex;align-items:end;gap:8px;transform:scale(var(--sz));transform-origin:right bottom}
-#actions.left{right:auto;left:4%;transform-origin:left bottom;flex-direction:row-reverse}
-#actions button{border-radius:50%;width:10dvh;height:10dvh;min-width:48px;min-height:48px;font-size:13px;border:2px solid #92e9ee}
-#actions #attack{width:17dvh;height:17dvh;background:#80ffe5;color:#06182d;font-size:16px;border:4px double #113347}
-#actions div{display:grid;gap:7px}
-article{position:absolute;top:52%;left:50%;transform:translate(-50%,-50%);width:min(86%,390px);padding:14px 18px;background:#071427f5;border:1px solid #548aa6;border-radius:15px;text-align:center;box-shadow:0 0 0 100vmax #02081780}
-article h2{margin:2px;font-size:22px}article p{white-space:pre-line;line-height:1.6;margin:9px 0;font-size:14px;word-break:keep-all}small{color:#91bcd5}#start{width:100%;margin-top:10px;color:#09142b;background:#7af8dc}header,section{position:relative;z-index:2}section{position:absolute;z-index:5}article{z-index:1}
-@media(orientation:portrait){main{overflow:visible}article{top:64%}#actions button,#actions #attack{width:48px;height:48px}#actions{bottom:-45%!important}#pad{bottom:-42%!important;width:23%!important}aside{top:7%}}
-</style>
-<main><canvas width=640 height=360></canvas><header><div id=area><b>ORIGIN 2187</b><span></span><div id=health></div></div><button id=lang>EN</button><button id=prefs aria-label="Settings">☰</button></header><div id=pad><div id=nub></div></div><div id=guide>…</div><section hidden><button id=size></button><button id=side></button><button id=height></button><button id=done></button></section><div id=actions><div><button id=emp></button><button id=roll></button></div><button id=attack></button></div><article><h2></h2><p></p><small id=help></small><button id=start></button></article></main><aside></aside>
-<script>
-const $=q=>document.querySelector(q),ctx=$('canvas').getContext('2d'),pad=$('#pad'),menu=$('section'),cl=(v,l,h)=>Math.max(l,Math.min(h,v))
-ctx.imageSmoothingEnabled=false
-const image=url=>new Promise((yes,no)=>{let a=new Image;a.onload=()=>yes(a);a.onerror=no;a.src=url})
-let x,y,cx,cy,dir=0,walk=0,stick=[0,0],pointer=null,held={},lang=navigator.language.startsWith('ko')?1:2,size=1,right=false,high=false
-async function start(){
-const [bg,hero,cfg,csv]=await Promise.all([image('city.webp'),image('tech.png'),fetch('config.json').then(r=>r.json()),fetch('strings.csv').then(r=>r.text())])
-let dict=Object.fromEntries(csv.trim().split(/\r?\n/).map(s=>[s.split(',')[0],s.split(',')]))
-const t=k=>dict[k][lang]
-;[x,y]=cfg.spawn
-function labels(){
- document.documentElement.lang=lang===1?'ko':'en'
- $('#lang').textContent=lang===1?'EN':'한국어'
- $('aside').textContent='↻  '+t('ROTATE');$('#guide').textContent=t('GUIDE')
- for(let k of ['size','side','height','done'])$('#'+k).textContent=t(k.toUpperCase())+(k==='size'?'  '+(size+1)+'/3':'')
- pad.style.width=[14,17,20][size]+'%';pad.style.left=right?'auto':'5%';pad.style.right=right?'5%':'auto';pad.style.bottom=high?'22%':'8%'
+body {
+	color: white;
+	background-color: black;
+	overflow: hidden;
+	touch-action: none;
 }
-labels()
-function release(){heldHit=false;buffer=0;held={};pointer=null;stick=[0,0];$('#nub').style.transform=''}
-function drag(e){if(pointer!==e.pointerId)return;let r=pad.getBoundingClientRect(),a=e.clientX-r.left-r.width/2,b=e.clientY-r.top-r.height/2,d=Math.max(.31*r.width,Math.hypot(a,b));stick=[a/d,b/d];$('#nub').style.transform='translate('+stick[0]*68+'%,'+stick[1]*68+'%)'}
-pad.onpointerdown=e=>{if(pointer!==null)return;pointer=e.pointerId;pad.setPointerCapture(pointer);drag(e)}
-pad.onpointermove=drag;pad.onpointerup=pad.onlostpointercapture=pad.onpointercancel=e=>{if(pointer===e.pointerId)release()}
-addEventListener('blur',release);document.onvisibilitychange=()=>{release();if(document.hidden&&state==="play")menu.hidden=false};window.onresize=release
-onkeydown=e=>{held[e.code]=1;if(e.code.startsWith('Arrow'))e.preventDefault();if(e.code==='Escape')menu.hidden=true}
-onkeyup=e=>delete held[e.code]
-$('#lang').onclick=()=>{lang=3-lang;labels()}
-$('#prefs').onclick=$('#done').onclick=()=>{release();menu.hidden=!menu.hidden}
-$('#size').onclick=()=>{size=(size+1)%3;labels()}
-$('#side').onclick=()=>{right=!right;labels()}
-$('#height').onclick=()=>{high=!high;labels()}
-let [l,u,r,b]=cfg.bounds
-function valid(a,z){return a>=l&&z>=u&&a<=r&&z<=b&&!cfg.walls.some(([i,j,w,h])=>a>i&&z>j&&a<w&&z<h)}
-const tx=()=>cl(x-cfg.camera[0],0,bg.width-640),ty=()=>cl(y-cfg.camera[1],0,bg.height-360)
-cx=tx();cy=ty()
-let state='intro',hp,drones,heldHit=false,anim,hitStop,cd,combo,chain,inv,dodge,dashX,dashY,rest,emp,ring,hurt,particles,aim,time,evades,buffer,ac
-const attack=$('#attack'),buttons=$('#actions'),popup=$('article')
-function sound(f,end,d,type='triangle'){
- try{ac??=new AudioContext();ac.resume();let o=ac.createOscillator(),v=ac.createGain(),n=ac.currentTime;o.type=type;o.frequency.value=f;o.frequency.exponentialRampToValueAtTime(end,n+d);o.connect(v).connect(ac.destination);v.gain.value=.12;v.gain.exponentialRampToValueAtTime(.001,n+d);o.start();o.stop(n+d)}catch{}
-}
-function reset(){
- release();[x,y]=cfg.spawn;cx=tx();cy=ty();hp=cfg.hp;anim=hitStop=cd=combo=chain=inv=dodge=rest=emp=ring=hurt=aim=time=evades=buffer=0
- dx=0;dy=1;particles=[];dir=0
- drones=cfg.spawns.map(([x,y],i)=>({x,y,hp:cfg.drone,mode:'wait',left:i*1.8+.4,flash:0,dx:0,dy:0}))
-}
-function info(){
- let stamp=[state,lang,size,high,right,hp,Math.ceil(rest*10),Math.ceil(emp*10),drones.map(e=>e.hp)].join();if(info.prev===stamp)return;info.prev=stamp;let dead=drones.filter(e=>e.hp<=0).length
- $('span').textContent=t('DOWN')+' '+dead+'/3   ·   HP '+hp
- $('#health').style.width=hp+'%'
- buttons.style.setProperty('--sz',[.86,1,1.12][size]);buttons.classList.toggle('left',right);buttons.style.bottom=high?'17%':'6%'
- attack.textContent=t('HIT')
- for(let [b,k,c] of [['#roll','ROLL',rest],['#emp','EMP',emp]]){let el=$(b);el.textContent=c>0?c.toFixed(1):t(k);el.style.opacity=c>0?.55:1}
- popup.hidden=state==='play'
- $('h2').textContent=t(state==='won'?'WIN':state==='lost'?'FAIL':'FIGHT')
- $('p').textContent=state==='intro'?t('INTRO')+'\n'+t('TIP'):'HP '+hp+'   /   '+t('DOWN')+' '+dead+'   /   '+time.toFixed(1)+' s'+'\n'+t('DMG')+' '+(cfg.hp-hp)+'   /   '+t('EVADE')+' '+evades
- $('#start').textContent=t(state==='intro'?'START':'AGAIN');$('#help').textContent=t('HELP')
-}
-$('#start').onclick=()=>{reset();state='play';info();sound(380,800,.2)}
-let dx=0,dy=1
-function avoid(){
- if(state!=='play'||!menu.hidden||rest>0)return
- rest=cfg.cool;inv=cfg.immune;dodge=.16;dashX=dx;dashY=dy;sound(620,80,.16)
-}
-function pulse(){
- if(state!=='play'||!menu.hidden||emp>0)return
- ring=.34;emp=cfg.skill;sound(1600,70,.36,'sawtooth')
- for(let e of drones)if(e.hp>0&&dist(e)<cfg.radius){e.mode='stun';e.left=1.85;e.flash=.15}
-}
-function bind(el,fn){el.onpointerdown=e=>{el.setPointerCapture(e.pointerId);fn()}}
-bind(attack,()=>{heldHit=true;buffer=.18})
-attack.onpointerup=attack.onpointercancel=attack.onlostpointercapture=()=>heldHit=false
-bind($('#roll'),avoid);bind($('#emp'),pulse)
-addEventListener('keydown',e=>{if(e.repeat||!menu.hidden||state!=='play')return
- if(e.code==='Space'){e.preventDefault();buffer=.18}
- if(e.code.startsWith('Shift'))avoid()
- if(e.code==='KeyE')pulse()})
-function dist(e){return Math.hypot(e.x-x,e.y-y)}
-function sparks(a,b,color){for(let i=0;i<12;i++){let q=i*.524,r=60+Math.random()*110;particles.push({x:a,y:b,vx:r*Math.cos(q),vy:r*Math.sin(q),color,life:.16+Math.random()*.18})}}
-function strike(){
- buffer=0;combo=chain>0?(combo+1)%3:0;chain=.68;cd=cfg.delay[combo];anim=.18
- let candidates=drones.filter(e=>e.hp>0).sort((a,b)=>dist(a)-dist(b)),first=candidates[0]
- aim=first&&dist(first)<115?Math.atan2(first.y-y,first.x-x):Math.atan2(dy,dx)
- dir=Math.abs(Math.cos(aim))>.7?(Math.cos(aim)>0?1:3):(Math.sin(aim)>0?0:2)
- sound(460+combo*100,90,.12)
- for(let e of candidates){
- let d=dist(e),a=Math.atan2(e.y-y,e.x-x)
- if(d>cfg.reach||Math.cos(a-aim)<-.1)continue
- e.hp-=cfg.combo[combo];e.flash=.11;hitStop=combo===2?.075:.04
- sparks(e.x,e.y-19,e.hp>0?'#7cffff':'#ffb048');sound(175,35,.14,'square')
- e.x=cl(e.x+Math.cos(a)*(combo===2?19:3),l,r);e.y=cl(e.y+Math.sin(a)*(combo===2?19:3),u,b)
- }
-}
-function tick(dt){
- time+=dt;for(let f of particles){f.x+=f.vx*dt;f.y+=f.vy*dt;f.life-=dt}particles=particles.filter(f=>f.life>0)
- cd-=dt;anim-=dt;chain-=dt;inv-=dt;rest-=dt;emp-=dt;ring-=dt;hurt-=dt;buffer-=dt
- if(dodge>0){let d=Math.min(dt,dodge)*520;x=cl(x+dashX*d,l,r);y=cl(y+dashY*d,u,b);dodge-=dt}
- else if(cd<=0&&(heldHit||held.Space||buffer>0))strike()
- for(let e of drones){
- if(e.hp<=0)continue
- e.flash-=dt;e.left-=dt
- let a=Math.atan2(y-e.y,x-e.x)
- if(e.mode==='hunt'){
- e.x+=Math.cos(a)*86*dt;e.y+=Math.sin(a)*86*dt
- if(dist(e)<132){e.mode='warn';e.left=cfg.warning;e.dx=Math.cos(a);e.dy=Math.sin(a);sound(820,740,.1)}
- }else if(e.mode==='rush'){
- e.x=cl(e.x+e.dx*460*dt,l,r);e.y=cl(e.y+e.dy*460*dt,u,b)
- if(dist(e)<32&&rest>cfg.cool-cfg.immune&&!e.evaded){evades++;e.evaded=true;sound(1100,1440,.13)};if(dist(e)<32&&inv<=0&&!e.evaded){hp-=cfg.damage;hurt=.22;inv=.48;sound(120,32,.22,'sawtooth');x=cl(x+e.dx*12,l,r);y=cl(y+e.dy*12,u,b);e.left=0}
- if(e.left<=0){e.mode='wait';e.left=1.18}
- }else if(e.left<=0){
- if(e.mode==='warn'){e.mode='rush';e.evaded=false;e.left=.38}
- else e.mode='hunt'
- }
- }
- if(hp<=0||drones.every(e=>e.hp<=0)){state=hp<=0?'lost':'won';release();sound(320,hp<=0?50:990,.55)}
-}
-function effects(){
- ctx.save();ctx.translate(-Math.round(cx),-Math.round(cy))
- function arc(a,b,r,c,w,q=0,h=6.29){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.beginPath();ctx.arc(a,b,r,q,h);ctx.stroke()}
- for(let e of drones){
- if(e.hp<=0)continue
- let X=Math.round(e.x),Y=Math.round(e.y-22+Math.sin(time*6+e.x)*2)
- if(e.mode==='warn'){
- ctx.save();ctx.translate(X,e.y);ctx.rotate(Math.atan2(e.dy,e.dx));ctx.fillStyle='#ff304642';ctx.fillRect(0,-19,180,38);ctx.fillStyle='#ff5266';ctx.fillRect(0,-2,180,4);ctx.restore()
- arc(X,Y,28,'#ff4057',3,-1.57,4.71-e.left*6.28/cfg.warning)
- }
- let light=e.mode==='stun'?'#63ffed':e.mode==='warn'?'#fff288':'#ff486c'
- function rect(a,b,w,h,c){ctx.fillStyle=e.flash>0?'white':c;ctx.fillRect(X+a,Y+b,w,h)}
- rect(-16,21,32,5,'#06112888')
- for(let i of [-1,1]){let q=i*17;rect(q-6,-7,12,17,'#131628');rect(q-4,-6,8,10,'#a94340');rect(q-4,-6,8,3,'#ffab57');rect(q-3,8,6,4+Math.round(Math.sin(time*31)*2),light);rect(q-10,-10,20,2,'#91efff')}
- rect(-14,-9,28,20,'#100f24');rect(-10,-13,20,6,'#617291');rect(-12,-8,24,14,'#344560');rect(-11,-7,22,3,'#a2bad1');rect(-10,-3,20,8,'#12152a');rect(-6,-2,12,5,light);rect(-2,-2,4,3,'white')
- rect(-15,-22,30,3,'#14132b');rect(-15,-22,30*e.hp/cfg.drone,3,light)
- }
- if(inv>0)arc(x,y-20,28,'#85f8ff',2)
- if(ring>0)arc(x,y-16,cfg.radius*(1-ring/.34),'#62fffc',4)
- if(anim>0){
- let a=aim+(combo===1?-1:1)*(1-anim/.18*2)*1.28,c=combo===2?'#ffd673':'#66ffe7'
- arc(x,y-19,58,c,5,aim-1.3,aim+1.3);arc(x,y-19,62,'#ffffff',2,aim-.96,aim+.96)
- ctx.translate(x,y-19);ctx.rotate(a);ctx.fillStyle=c;ctx.fillRect(10,-3,48,6);ctx.fillStyle='white';ctx.fillRect(23,-1,34,2);ctx.rotate(-a);ctx.translate(-x,19-y)
- }
- for(let f of particles){ctx.fillStyle=f.color;ctx.fillRect(f.x,f.y,4,3)}
- ctx.restore();if(hurt>0){ctx.fillStyle='rgba(255,40,60,'+hurt+')';ctx.fillRect(0,0,640,360)}
-}
-reset();info()
 
-let last=performance.now()
-function frame(now){
- let dt=cl((now-last)/1000,0,.04);last=now
- let a=(held.KeyD||held.ArrowRight||0)-(held.KeyA||held.ArrowLeft||0),z=(held.KeyS||held.ArrowDown||0)-(held.KeyW||held.ArrowUp||0)
- if(!a&&!z)[a,z]=stick
- let len=Math.hypot(a,z),moving=menu.hidden&&len>cfg.dead
- let active=state==='play'&&menu.hidden&&!document.hidden
- if(hitStop>0){hitStop-=dt;active=false}
- moving=moving&&active&&dodge<=0
- if(moving){
- dx=a/len;dy=z/len
- $('#guide').hidden=true
- let d=dt*cfg.speed/Math.max(1,len)
- if(valid(x+d*a,y))x+=d*a
- if(valid(x,y+d*z))y+=d*z
- dir=Math.abs(a)>Math.abs(z)?a>0?1:3:z>0?0:2
- walk+=len*d/cfg.stride
- }
- if(active)tick(dt);info();let k=1-Math.exp(-11*dt);cx+=(tx()-cx)*k;cy+=(ty()-cy)*k
- let title=t(x<155?'ROAD':x>952?'EAST':'BAY')
- 
- let px=Math.round(x-cx),py=Math.round(y-cy)
- ctx.drawImage(bg,-Math.round(cx),-Math.round(cy))
- ctx.fillStyle='#01082199';ctx.beginPath();ctx.ellipse(px,py,18,6,0,0,7);ctx.fill()
- ctx.drawImage(hero,moving?(Math.floor(walk)%4)*24:0,dir*28,24,28,px-24,py-52,48,56)
- ctx.strokeStyle='#9fdfff38';ctx.beginPath()
- for(let i=0;i<100;i++){let X=((i*127-now*.038-cx)%640+640)%640,Y=(i*83+now*(.22+i%51*.001))%360;ctx.moveTo(X,Y);ctx.lineTo(X-1,Y+6)}
- ctx.stroke();effects();requestAnimationFrame(frame)
+#canvas {
+	display: block;
 }
-requestAnimationFrame(frame)
+
+#canvas:focus {
+	outline: none;
 }
-start().catch(()=>$('#guide').textContent=lang===1?'불러오기 실패 · 새로고침해 주세요':'Load failed · Reload')
-</script></html>
+
+#status, #status-splash, #status-progress {
+	position: absolute;
+	left: 0;
+	right: 0;
+}
+
+#status, #status-splash {
+	top: 0;
+	bottom: 0;
+}
+
+#status {
+	background-color: #242424;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	visibility: hidden;
+}
+
+#status-splash {
+	max-height: 100%;
+	max-width: 100%;
+	margin: auto;
+}
+
+#status-splash.show-image--false {
+	display: none;
+}
+
+#status-splash.fullsize--true {
+	height: 100%;
+	width: 100%;
+	object-fit: contain;
+}
+
+#status-splash.use-filter--false {
+	image-rendering: pixelated;
+}
+
+#status-progress, #status-notice {
+	display: none;
+}
+
+#status-progress {
+	bottom: 10%;
+	width: 50%;
+	margin: 0 auto;
+}
+
+#status-notice {
+	background-color: #5b3943;
+	border-radius: 0.5rem;
+	border: 1px solid #9b3943;
+	color: #e0e0e0;
+	font-family: 'Noto Sans', 'Droid Sans', Arial, sans-serif;
+	line-height: 1.3;
+	margin: 0 2rem;
+	overflow: hidden;
+	padding: 1rem;
+	text-align: center;
+	z-index: 1;
+}
+		</style>
+		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
+	</head>
+	<body>
+		<canvas id="canvas">
+			Your browser does not support the canvas tag.
+		</canvas>
+
+		<noscript>
+			Your browser does not support JavaScript.
+		</noscript>
+
+		<div id="status">
+			<img id="status-splash" class="show-image--true fullsize--true use-filter--true" src="index.png" alt="">
+			<progress id="status-progress"></progress>
+			<div id="status-notice"></div>
+		</div>
+
+		<script src="index.js"></script>
+		<script>
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":1340548,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_THREADS_ENABLED = false;
+// Fetch exactly the Godot release WASM, split for the hosting transport.
+const nativeFetch=window.fetch.bind(window);
+let runtime;
+window.fetch=function(resource,options){
+ if(typeof resource!=="string" || !resource.endsWith("index.wasm"))return nativeFetch(resource,options);
+ runtime??=Promise.all(Array.from({length:18},async(_,i)=>{
+  const path="./runtime"+String(i).padStart(2,"0");
+  const response=await nativeFetch(path);
+  if(!response.ok)throw Error("Godot download error "+response.status);
+  return response.blob();
+ })).then(parts=>new Response(new Blob(parts).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+ return runtime.then(bytes=>new Response(bytes,{headers:{"Content-Type":"application/wasm"}}))
+};
+const engine = new Engine(GODOT_CONFIG);
+
+(function () {
+	const statusOverlay = document.getElementById('status');
+	const statusProgress = document.getElementById('status-progress');
+	const statusNotice = document.getElementById('status-notice');
+
+	let initializing = true;
+	let statusMode = '';
+
+	function setStatusMode(mode) {
+		if (statusMode === mode || !initializing) {
+			return;
+		}
+		if (mode === 'hidden') {
+			statusOverlay.remove();
+			initializing = false;
+			return;
+		}
+		statusOverlay.style.visibility = 'visible';
+		statusProgress.style.display = mode === 'progress' ? 'block' : 'none';
+		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
+		statusMode = mode;
+	}
+
+	function setStatusNotice(text) {
+		while (statusNotice.lastChild) {
+			statusNotice.removeChild(statusNotice.lastChild);
+		}
+		const lines = text.split('\n');
+		lines.forEach((line) => {
+			statusNotice.appendChild(document.createTextNode(line));
+			statusNotice.appendChild(document.createElement('br'));
+		});
+	}
+
+	function displayFailureNotice(err) {
+		console.error(err);
+		if (err instanceof Error) {
+			setStatusNotice(err.message);
+		} else if (typeof err === 'string') {
+			setStatusNotice(err);
+		} else {
+			setStatusNotice('An unknown error occurred.');
+		}
+		setStatusMode('notice');
+		initializing = false;
+	}
+
+	const missing = Engine.getMissingFeatures({
+		threads: GODOT_THREADS_ENABLED,
+	});
+
+	if (missing.length !== 0) {
+		if (GODOT_CONFIG['serviceWorker'] && GODOT_CONFIG['ensureCrossOriginIsolationHeaders'] && 'serviceWorker' in navigator) {
+			let serviceWorkerRegistrationPromise;
+			try {
+				serviceWorkerRegistrationPromise = navigator.serviceWorker.getRegistration();
+			} catch (err) {
+				serviceWorkerRegistrationPromise = Promise.reject(new Error('Service worker registration failed.'));
+			}
+			// There's a chance that installing the service worker would fix the issue
+			Promise.race([
+				serviceWorkerRegistrationPromise.then((registration) => {
+					if (registration != null) {
+						return Promise.reject(new Error('Service worker already exists.'));
+					}
+					return registration;
+				}).then(() => engine.installServiceWorker()),
+				// For some reason, `getRegistration()` can stall
+				new Promise((resolve) => {
+					setTimeout(() => resolve(), 2000);
+				}),
+			]).then(() => {
+				// Reload if there was no error.
+				window.location.reload();
+			}).catch((err) => {
+				console.error('Error while registering service worker:', err);
+			});
+		} else {
+			// Display the message as usual
+			const missingMsg = 'Error\nThe following features required to run Godot projects on the Web are missing:\n';
+			displayFailureNotice(missingMsg + missing.join('\n'));
+		}
+	} else {
+		setStatusMode('progress');
+		engine.startGame({
+			'onProgress': function (current, total) {
+				if (current > 0 && total > 0) {
+					statusProgress.value = current;
+					statusProgress.max = total;
+				} else {
+					statusProgress.removeAttribute('value');
+					statusProgress.removeAttribute('max');
+				}
+			},
+		}).then(() => {
+			setStatusMode('hidden');
+		}, displayFailureNotice);
+	}
+}());
+		</script>
+	</body>
+</html>
+
