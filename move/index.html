@@ -1,0 +1,85 @@
+<!doctype html><html lang=ko><meta charset=utf-8><title>ORIGIN 2187 • 07</title>
+<meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+*{box-sizing:border-box;touch-action:none;user-select:none;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#040816;display:grid;place-items:center;height:100vh;height:100dvh;overflow:hidden;color:white;font:15px system-ui}
+main{width:min(100vw,177.777dvh);aspect-ratio:16/9;position:relative;isolation:isolate;overflow:hidden}
+canvas{width:100%;height:100%;image-rendering:pixelated;position:absolute;z-index:-2}
+main:after{position:absolute;inset:0;content:'';background:linear-gradient(#03031599,transparent 23%,transparent 80%,#0307167a);z-index:-1}
+header{display:flex;align-items:center;gap:8px;margin:2% 3%}
+#area,button,#guide,section{background:#071429ed;border:1px solid #72d4ee50;border-radius:10px;color:#ebf8ff;font-weight:700}
+#area{margin-right:auto;padding:7px 16px;border-left:3px solid #5ff6e2}
+b{font:900 italic 11px system-ui;letter-spacing:2px;color:#62f7e1;display:block}
+button{font:bold 15px system-ui;min-width:46px;min-height:44px;padding:6px;cursor:pointer}
+button:active,#done{background:#70f6db;color:#031321}
+#pad{position:absolute;left:5%;bottom:8%;width:17%;aspect-ratio:1;border-radius:50%;background:radial-gradient(#29557080,#04163090);border:2px solid #a8eaff99;box-shadow:0 0 0 5px #07122f77,inset 0 0 18px #50e3ff33;display:grid;place-items:center}
+#nub{width:43%;height:43%;border-radius:50%;background:linear-gradient(#c3fff8,#61bdda);border:2px solid #e0ffff;box-shadow:0 5px 14px #041222cc}
+#guide{position:absolute;bottom:7%;left:50%;transform:translateX(-50%);padding:8px 14px;font-size:14px;white-space:nowrap;pointer-events:none}
+section{position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);padding:14px;width:min(250px,46vw);box-shadow:0 0 0 200vmax #05091a77}
+section button{display:block;width:100%;margin:4px 0}aside{display:none}
+@media(orientation:portrait){aside{display:block;position:absolute;top:14%;font-size:18px;color:#93f4eb}header{transform:scale(.8);transform-origin:top left;width:119%}#guide{display:none}}
+</style>
+<main><canvas width=640 height=360></canvas><header><div id=area><b>ORIGIN 2187</b><span></span></div><button id=lang>EN</button><button id=prefs aria-label="Settings">☰</button></header><div id=pad><div id=nub></div></div><div id=guide>…</div><section hidden><button id=size></button><button id=side></button><button id=height></button><button id=done></button></section></main><aside></aside>
+<script>
+const $=q=>document.querySelector(q),ctx=$('canvas').getContext('2d'),pad=$('#pad'),menu=$('section'),cl=(v,l,h)=>Math.max(l,Math.min(h,v))
+ctx.imageSmoothingEnabled=false
+const image=url=>new Promise((yes,no)=>{let a=new Image;a.onload=()=>yes(a);a.onerror=no;a.src=url})
+let x,y,cx,cy,dir=0,walk=0,stick=[0,0],pointer=null,held={},lang=navigator.language.startsWith('ko')?1:2,size=1,right=false,high=false
+async function start(){
+const [bg,hero,cfg,csv]=await Promise.all([image('city.webp'),image('tech.png'),fetch('config.json').then(r=>r.json()),fetch('strings.csv').then(r=>r.text())])
+let dict=Object.fromEntries(csv.trim().split(/\r?\n/).map(s=>[s.split(',')[0],s.split(',')]))
+const t=k=>dict[k][lang]
+;[x,y]=cfg.spawn
+function labels(){
+ document.documentElement.lang=lang===1?'ko':'en'
+ $('#lang').textContent=lang===1?'EN':'한국어'
+ $('aside').textContent='↻  '+t('ROTATE');$('#guide').textContent=t('GUIDE')
+ for(let k of ['size','side','height','done'])$('#'+k).textContent=t(k.toUpperCase())+(k==='size'?'  '+(size+1)+'/3':'')
+ pad.style.width=[14,17,20][size]+'%';pad.style.left=right?'auto':'5%';pad.style.right=right?'5%':'auto';pad.style.bottom=high?'22%':'8%'
+}
+labels()
+function release(){held={};pointer=null;stick=[0,0];$('#nub').style.transform=''}
+function drag(e){if(pointer!==e.pointerId)return;let r=pad.getBoundingClientRect(),a=e.clientX-r.left-r.width/2,b=e.clientY-r.top-r.height/2,d=Math.max(.31*r.width,Math.hypot(a,b));stick=[a/d,b/d];$('#nub').style.transform='translate('+stick[0]*68+'%,'+stick[1]*68+'%)'}
+pad.onpointerdown=e=>{if(pointer!==null)return;pointer=e.pointerId;pad.setPointerCapture(pointer);drag(e)}
+pad.onpointermove=drag;pad.onpointerup=pad.onlostpointercapture=pad.onpointercancel=e=>{if(pointer===e.pointerId)release()}
+addEventListener('blur',release);document.onvisibilitychange=release;window.onresize=release
+onkeydown=e=>{held[e.code]=1;if(e.code.startsWith('Arrow'))e.preventDefault();if(e.code==='Escape')menu.hidden=true}
+onkeyup=e=>delete held[e.code]
+$('#lang').onclick=()=>{lang=3-lang;labels()}
+$('#prefs').onclick=$('#done').onclick=()=>{release();menu.hidden=!menu.hidden}
+$('#size').onclick=()=>{size=(size+1)%3;labels()}
+$('#side').onclick=()=>{right=!right;labels()}
+$('#height').onclick=()=>{high=!high;labels()}
+let [l,u,r,b]=cfg.bounds
+function valid(a,z){return a>=l&&z>=u&&a<=r&&z<=b&&!cfg.walls.some(([i,j,w,h])=>a>i&&z>j&&a<w&&z<h)}
+const tx=()=>cl(x-cfg.camera[0],0,bg.width-640),ty=()=>cl(y-cfg.camera[1],0,bg.height-360)
+cx=tx();cy=ty()
+let last=performance.now()
+function frame(now){
+ let dt=cl((now-last)/1000,0,.04);last=now
+ let a=(held.KeyD||held.ArrowRight||0)-(held.KeyA||held.ArrowLeft||0),z=(held.KeyS||held.ArrowDown||0)-(held.KeyW||held.ArrowUp||0)
+ if(!a&&!z)[a,z]=stick
+ let len=Math.hypot(a,z),moving=menu.hidden&&len>cfg.dead
+ if(moving){
+ $('#guide').hidden=true
+ let d=dt*cfg.speed/Math.max(1,len)
+ if(valid(x+d*a,y))x+=d*a
+ if(valid(x,y+d*z))y+=d*z
+ dir=Math.abs(a)>Math.abs(z)?a>0?1:3:z>0?0:2
+ walk+=len*d/cfg.stride
+ }
+ let k=1-Math.exp(-11*dt);cx+=(tx()-cx)*k;cy+=(ty()-cy)*k
+ let title=t(x<155?'ROAD':x>952?'EAST':'BAY')
+ if($('span').textContent!==title)$('span').textContent=title
+ let px=Math.round(x-cx),py=Math.round(y-cy)
+ ctx.drawImage(bg,-Math.round(cx),-Math.round(cy))
+ ctx.fillStyle='#01082199';ctx.beginPath();ctx.ellipse(px,py,18,6,0,0,7);ctx.fill()
+ ctx.drawImage(hero,moving?(Math.floor(walk)%4)*24:0,dir*28,24,28,px-24,py-52,48,56)
+ ctx.strokeStyle='#9fdfff38';ctx.beginPath()
+ for(let i=0;i<100;i++){let X=((i*127-now*.038-cx)%640+640)%640,Y=(i*83+now*(.22+i%51*.001))%360;ctx.moveTo(X,Y);ctx.lineTo(X-1,Y+6)}
+ ctx.stroke();requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
+}
+start().catch(()=>$('#guide').textContent=lang===1?'불러오기 실패 · 새로고침해 주세요':'Load failed · Reload')
+</script></html>
