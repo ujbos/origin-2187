@@ -9,7 +9,7 @@ SIDE,좌우 전환,Swap side
 HEIGHT,높이,Height
 DONE,완료,Done
 FIGHT,정비소 방어,Defend Bay 07
-INTRO,정전이다! 드론 14대가 여섯 차례에 걸쳐 습격한다.,Blackout! Fourteen drones in six waves.
+INTRO,정전이다! 드론 %d대 · %d차 공격,Blackout! %d drones · %d waves
 TIP,붉은 경로를 피하고 멈춘 적에게 3연타!,Dodge red lanes. Strike three times during recovery!
 START,전투 시작,Start
 HIT,공격,Hit
@@ -22,3 +22,12 @@ HELP,공격 길게 · 회피 · 방전으로 주변 기절,Hold attack · Dodge 
 DOWN,격파,Down
 EVADE,회피 성공,Dodged
 DMG,받은 피해,Damage taken
+GEAR,부품,Parts
+SELECT,장착 위치 선택,Choose slot
+WEAPON,충격봉,Baton
+COIL,전력 코일,Power coil
+LENS,집속 렌즈,Focus lens
+LOOT,부품 획득! 상단 부품 버튼,Part recovered! Open Parts
+EMPTY,드론을 격파하고 부품에 접근하세요,Defeat drones and approach parts
+MOTHER,엄마의 마지막 신호가 이 정비소에서 끊겼다.,Mom's signal vanished inside this garage.
+SCAN,LUMI가 숨은 출구를 찾았습니다.,LUMI located a hidden exit.

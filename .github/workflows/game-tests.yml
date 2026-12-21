@@ -32,6 +32,8 @@ jobs:
       - name: Active combat benchmark
         if: always()
         run: godot --headless --path combat -s active.gd
+      - name: Input, parts and movement scenarios
+        run: godot --headless --path combat -s regression.gd
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -39,4 +41,5 @@ jobs:
           path: |
             combat/results.csv
             combat/active.csv
+            ~/.local/share/godot/app_userdata/*/regression.csv
           retention-days: 7

@@ -1,0 +1,1408 @@
+ORIGIN 2187 / 정비소 03 · Claude 독립 검토 요청
+공개판 https://ujbos.github.io/origin-2187/combat/?build=ac86609e1dda43
+기준 소스 f06fead78065014b6129be186fc3f6667647e27a
+아래 코드와 실행 기록을 대조해 심각도순으로 파일, 함수, 재현 방법, 최소 수정안과 회귀 검사를 제안해 주세요. 직접 실행하지 않은 항목은 미검증으로 표시하세요.
+특히 64px 경고 폭과 벽 충돌, 0.18초 입력 버퍼, 약한 스틱 입력, 동시 터치 해제, 1.2초 웨이브 전환, 부품 중복과 이동, 웹 캐시와 재시도를 검토해 주세요.
+기존 Godot 4.8 단일 스레드 웹 런타임을 재사용하고 게임 팩을 새로 내보냈습니다. strings.csv 하나만 원본으로 사용합니다.
+자동 실험은 60Hz 게임 시뮬레이션이며 장착 없이 실행합니다. 제자리 공격 100회는 시작 지연 0~99프레임, active 30회는 판단 간격 7~36프레임입니다. hold_move는 접근하며 공격 유지, no_dodge_pulse는 사거리 안에서만 공격, walk_only는 타원 경로 걷기입니다. 각 30회 시작 지연 0~29프레임. 120초 제한. 평균은 패배 포함 초와 잔여 HP입니다.
+첫 사용자 5명 중 4명 자력 조작과 3명 재도전 의향, 실제 삼성 인터넷, 사람 기준 시간 및 Claude 본인 검토는 미검증입니다. 3단계 범위는 전투 내 부품 2종이며 재시작 시 초기화됩니다.
+logs/results.csv Counter({'FAIL': 100}) 24.55 0.0
+logs/active.csv Counter({'WIN': 29, 'FAIL': 1}) 42.61 54.0
+hold_move Counter({'FAIL': 27, 'WIN': 3}) 34.14 1.0
+no_dodge_pulse Counter({'WIN': 23, 'FAIL': 7}) 33.38 15.0
+walk_only Counter({'FAIL': 30}) 74.21 0.0
+
+===== combat/main.gd =====
+extends Node2D
+const CITY=preload("res://city.webp")
+const TECH=preload("res://tech.png")
+var cfg=JSON.parse_string(FileAccess.get_file_as_string("res://config.json"))
+var pos=Vector2(cfg.spawn[0],cfg.spawn[1])
+var cam=Vector2.ZERO
+var stick=Vector2.ZERO
+var finger=-1
+var size_index=1
+var high=false
+var right=false
+var settings=false
+var lang=1 if OS.get_locale_language()=="ko" else 2
+var words={}
+var face=0
+var step=0.0
+var run=false
+var elapsed=0.0
+var font=preload("res://ui.otf")
+var wave=0
+var time=0.0
+var gap=0.0
+var interval=0.0
+var turn=0
+var total=0
+var last_angle=0.0
+var recovery=0.0
+var attack_buffer=0.0
+var roll_buffer=0.0
+var drops=[]
+var inventory=[]
+var equipped={"weapon":"","lumi":""}
+var gear=false
+var loot_notice=0.0
+var total_goal=0
+var velocity=Vector2.ZERO
+func _ready():
+    texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
+    var f=FileAccess.open("res://strings.csv",FileAccess.READ)
+    while not f.eof_reached():
+        var row=f.get_csv_line()
+        if row.size()==3: words[row[0]]=row
+    for n in cfg.waves:total_goal+=int(n)
+    cam=target()
+func target():
+    return (pos-Vector2(cfg.camera[0],cfg.camera[1])).clamp(Vector2.ZERO,Vector2(512,408))
+func can_walk(v):
+    var r=cfg.bounds
+    if v.x<r[0] or v.y<r[1] or v.x>r[2] or v.y>r[3]:return false
+    for w in cfg.walls:
+        if v.x>w[0] and v.y>w[1] and v.x<w[2] and v.y<w[3]:return false
+    return true
+func move(v,dt):
+    v=v.limit_length()
+    run=v.length()>cfg.dead
+    if not run:return
+    face=(1 if v.x>0 else 3) if abs(v.x)>abs(v.y) else (0 if v.y>0 else 2)
+    var d=v*cfg.speed*dt*(.28 if recovery>0 else 1.0)
+    if can_walk(pos+Vector2(d.x,0)):pos.x+=d.x
+    if can_walk(pos+Vector2(0,d.y)):pos.y+=d.y
+    step+=d.length()/cfg.stride
+func _physics_process(dt):
+    elapsed+=dt
+    var kb=Input.get_vector("ui_left","ui_right","ui_up","ui_down")
+    kb+=Vector2(int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A)),int(Input.is_physical_key_pressed(KEY_S))-int(Input.is_physical_key_pressed(KEY_W)))
+    if state=="play" and not settings and not gear:
+        time+=dt
+        var v=kb if kb.length()>0 else stick
+        if v.length()>cfg.dead:heading=v.normalized()
+        var old_pos=pos
+        loot_notice=maxf(0,loot_notice-dt)
+        if gap>0:
+            move(v,dt)
+            gap-=dt
+            tick_effects(dt)
+            if gap<=0: spawn_wave()
+        elif freeze>0:freeze-=dt
+        else:
+            if dash<=0:move(v,dt)
+            combat(dt)
+        velocity=(pos-old_pos)/dt
+        collect_drops()
+        attack_buffer=maxf(0,attack_buffer-dt)
+        roll_buffer=maxf(0,roll_buffer-dt)
+    cam=cam.lerp(target(),1-exp(-11*dt))
+    queue_redraw()
+func center():
+    return Vector2(552 if right else 88,225 if high else 273)
+func release():
+    attack_id=-1
+    attack_buffer=0
+    roll_buffer=0
+    stick=Vector2.ZERO
+    finger=-1
+func _notification(what):
+    if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+        release()
+        if state=="play" and not gear:settings=true
+func _input(e):
+    if e is InputEventKey and e.pressed and not e.echo and not settings:
+        if state!="play" and e.keycode==KEY_ENTER:reset()
+        elif state=="play":
+            if e.keycode==KEY_TAB:
+                gear=not gear
+                release()
+                return
+            if gear:return
+            if e.keycode==KEY_SHIFT:request_roll()
+            if e.keycode==KEY_SPACE:request_attack()
+            if e.keycode==KEY_E:pulse()
+    if e is InputEventScreenTouch:
+        if not e.pressed:
+            if attack_id==e.index:attack_id=-1
+            if finger==e.index:
+                stick=Vector2.ZERO
+                finger=-1
+            return
+        var p=e.position
+        if gear:
+            if p.y>280:gear=false;settings=false;release()
+            elif p.y>=96 and p.y<250:
+                var idx=int((p.y-96)/75)
+                if idx<inventory.size() and p.x>85 and p.x<555:equip(inventory[idx],"weapon" if p.x<320 else "lumi")
+            return
+        if state=="play" and not settings and Rect2(432,12,94,40).has_point(p):
+            gear=true;release();return
+        if p.y<56 and p.x>534:
+            release()
+            if p.x>585:settings=not settings
+            else:lang=3-lang
+        elif settings:
+            if p.x>196 and p.x<444 and p.y>=82 and p.y<282:
+                match int((p.y-82)/50):
+                    0:size_index=(size_index+1)%3
+                    1:right=not right
+                    2:high=not high
+                    3:settings=false
+        elif state!="play":
+            if Rect2(220,219,200,53).has_point(p):reset()
+        elif p.distance_to(button_pos(0))<button_radius(0)+4:
+            attack_id=e.index
+            request_attack()
+        elif p.distance_to(button_pos(1))<button_radius(1)+4:request_roll()
+        elif p.distance_to(button_pos(2))<button_radius(2)+4:pulse()
+        elif finger<0 and p.distance_to(center())<80:
+            finger=e.index
+            stick=((p-center())/(32+size_index*6)).limit_length()
+    if e is InputEventScreenDrag and e.index==finger:
+        stick=((e.position-center())/(32+size_index*6)).limit_length()
+func tag(x,y,w,title):
+    draw_rect(Rect2(x,y,w,40),Color("0b1729ed"))
+    draw_rect(Rect2(x,y,w,40),Color("406779"),false,1)
+    draw_line(Vector2(x+2,y+1),Vector2(x+minf(26,w),y+1),Color("67f6df"),2)
+    draw_string(font,Vector2(x,y+26),title,HORIZONTAL_ALIGNMENT_CENTER,w,15,Color("aefff4"))
+func _draw():
+    draw_texture(CITY,-cam.round())
+    draw_rect(Rect2(0,0,640,360),Color("071b331c"))
+    for i in 12:
+        draw_rect(Rect2(i*3,i*3,640-i*6,360-i*6),Color(0.01,0.03,0.07,.025),false,3)
+    var v=(pos-cam).round()
+    draw_set_transform(v,0,Vector2(1,.34))
+    draw_circle(Vector2.ZERO,18,Color("020b19a0"))
+    draw_set_transform(Vector2.ZERO)
+    var frame=int(step)%4 if run else 0
+    if slash>0:frame=1 if combo!=1 else 3
+    var lean=aim*8*sin(slash/.18*PI) if slash>0 else Vector2.ZERO
+    draw_texture_rect_region(TECH,Rect2(v-Vector2(24,52)+lean,Vector2(48,56)),Rect2(frame*24,face*28,24,28))
+    if dash>0:
+        for i in range(1,5):
+            draw_line(v-Vector2(0,i*8),v-Vector2(0,i*8)-dash_dir*(30+i*4),Color("78ebffaa"),2,true)
+    if slash>0:
+        var arm=v-Vector2(0,25)+lean
+        var dir=aim.rotated((slash/.18-.5)*2.5)
+        draw_line(arm,arm+dir*39,Color("151f32"),9,true)
+        draw_line(arm+dir*15,arm+dir*48,Color("9df9ff"),5,true)
+        draw_circle(arm+dir*48,4,Color.WHITE)
+    if state=="play":
+        var lumi=v+Vector2(-25,-38+sin(elapsed*4)*4)
+        draw_circle(lumi,10,Color("154453"))
+        draw_circle(lumi,6,Color("77f5ec"))
+        draw_circle(lumi,2,Color.WHITE)
+    for i in 100:
+        var pt=Vector2(fposmod(i*127-elapsed*38,640),fposmod(i*83+elapsed*(220+i%51),360))
+        draw_line(pt,pt+Vector2(-1,6),Color("b4e7ff35"))
+    var zone="ROAD" if pos.x<155 else ("EAST" if pos.x>952 else "BAY")
+    if state!="play":tag(12,12,166,words[zone][lang])
+    tag(536,12,44,"EN" if lang==1 else "한")
+    tag(586,12,44,"☰")
+    if state!="play" and not settings:
+        draw_rect(Rect2(78,62,484,215),Color("061222ee"))
+        draw_string(font,Vector2(90,103),"O R I G I N    /    2 1 8 7",HORIZONTAL_ALIGNMENT_CENTER,460,23,Color("ffb669"))
+        if state=="INTRO":tag(95,283,450,words.MOTHER[lang])
+        elif state=="WIN" and equipped.lumi!="":tag(95,283,450,words.SCAN[lang])
+        show_fight()
+        return
+    var radius=46+size_index*9
+    draw_circle(center(),radius,Color("05162e8f"))
+    draw_arc(center(),radius,0,TAU,60,Color("bbffffac"),2)
+    draw_circle(center()+stick*radius*.58,radius*.39,Color("9cefeecf"))
+    if not settings:show_fight()
+    if gear:draw_gear()
+    if settings and not gear:
+        for i in 4:
+            tag(196,82+50*i,248,words[["SIZE","SIDE","HEIGHT","DONE"][i]][lang]+("  "+str(size_index+1) if i==0 else ""))
+var drones=[]
+var hp=100
+var state="INTRO"
+var aim=Vector2.DOWN
+var heading=Vector2.DOWN
+var dash_dir=Vector2.DOWN
+var attack_id=-1
+var combo=0
+var evades=0
+var chain=0.0
+var lock=0.0
+var freeze=0.0
+var inv=0.0
+var cooldown=0.0
+var dash=0.0
+var emp=0.0
+var slash=0.0
+func reset():
+    release()
+    hp=cfg.hp
+    settings=false
+    gear=false
+    inventory=[]
+    drops=[]
+    equipped={"weapon":"","lumi":""}
+    loot_notice=0
+    velocity=Vector2.ZERO
+    evades=0
+    state="play"
+    pos=Vector2(cfg.spawn[0],cfg.spawn[1])
+    cam=target()
+    heading=Vector2.DOWN
+    face=0
+    chain=0
+    lock=0
+    freeze=0
+    inv=0
+    cooldown=0
+    dash=0
+    emp=0
+    slash=0
+    wave=0
+    total=0
+    gap=0
+    time=0
+    recovery=0
+    spawn_wave()
+func spawn_wave():
+    wave+=1
+    interval=.55
+    turn=0
+    drones=[]
+    var count=int(cfg.waves[wave-1])
+    for i in count:
+        var q=cfg.spawns[(i+wave-1)%cfg.spawns.size()]
+        drones.append({"p":Vector2(q[0],q[1]),"v":Vector2.ZERO,"left":0.0,"mode":"orbit","slot":i,"hp":cfg.drone,"flash":0.0})
+func clip(v):
+    return v.clamp(Vector2(cfg.bounds[0],cfg.bounds[1]),Vector2(cfg.bounds[2],cfg.bounds[3]))
+func rush_endpoint(p,d):
+    var length=float(cfg.travel)
+    var b=cfg.bounds
+    if abs(d.x)>.0001:length=minf(length,(float(b[2] if d.x>0 else b[0])-p.x)/d.x)
+    if abs(d.y)>.0001:length=minf(length,(float(b[3] if d.y>0 else b[1])-p.y)/d.y)
+    return p+d*maxf(0,length)
+func beep(freq):
+    if DisplayServer.get_name()=="headless":return
+    var wav=AudioStreamWAV.new()
+    wav.mix_rate=16000
+    wav.format=AudioStreamWAV.FORMAT_8_BITS
+    var bytes=PackedByteArray()
+    for i in 1600:
+        var remaining=1-i/1600.0
+        bytes.append(int(36*remaining*sin(TAU*i*freq*(1+remaining)/32000.0))&255)
+    wav.data=bytes
+    var speaker=AudioStreamPlayer.new()
+    add_child(speaker)
+    speaker.stream=wav
+    speaker.finished.connect(speaker.queue_free)
+    speaker.play()
+func request_attack():
+    attack_buffer=cfg.buffer
+    if strike():attack_buffer=0
+func request_roll():
+    roll_buffer=cfg.buffer
+    if roll():roll_buffer=0
+func weapon_multiplier():
+    return float(cfg.parts[equipped.weapon].weapon) if equipped.weapon!="" else 1.0
+func pulse_radius():
+    return cfg.radius*(float(cfg.parts[equipped.lumi].lumi) if equipped.lumi!="" else 1.0)
+func equip(id,slot):
+    if not inventory.has(id) or not equipped.has(slot):return false
+    if equipped[slot]==id:equipped[slot]="";return true
+    for k in equipped:
+        if equipped[k]==id:equipped[k]=""
+    equipped[slot]=id
+    return true
+func drop_part(e):
+    var id="coil" if total==1 else ("lens" if total==3 else "")
+    if id!="":drops.append({"id":id,"p":e.p})
+func collect_drops():
+    for i in range(drops.size()-1,-1,-1):
+        if pos.distance_to(drops[i].p)<54:
+            if not inventory.has(drops[i].id):inventory.append(drops[i].id)
+            drops.remove_at(i)
+            loot_notice=3.5
+            beep(1150)
+func strike():
+    if lock>0 or dash>0 or gap>0 or freeze>0:return false
+    combo=(combo+1)%3 if chain>0 else 0
+    lock=cfg.delay[combo]
+    recovery=.34 if combo==2 else .11
+    chain=.68
+    slash=.18
+    var closest=115.0
+    aim=heading
+    for e in drones:
+        var d=pos.distance_to(e.p)
+        if e.hp>0 and d<closest:
+            closest=d
+            aim=pos.direction_to(e.p)
+    face=(1 if aim.x>0 else 3) if abs(aim.x)>abs(aim.y) else (0 if aim.y>0 else 2)
+    beep(450+combo*100)
+    for e in drones:
+        var v=pos.direction_to(e.p)
+        if e.hp>0 and pos.distance_to(e.p)<=cfg.reach and v.dot(aim)>=-.1:
+            e.hp-=int(round(cfg.combo[combo]*weapon_multiplier()))
+            if e.hp<=0:
+                total+=1
+                drop_part(e)
+            if e.mode!="rush":e.p=clip(e.p+v*(19 if combo==2 else 3))
+            e.flash=.11
+            freeze=.075 if combo==2 else .04
+            beep(145)
+    return true
+func roll():
+    if cooldown>0 or recovery>0 or gap>0 or freeze>0 or dash>0:return false
+    inv=cfg.immune
+    cooldown=cfg.cool
+    dash_dir=heading
+    dash=.16
+    beep(300)
+    return true
+func pulse():
+    if emp>0 or gap>0:return
+    emp=cfg.skill
+    beep(950)
+    for e in drones:
+        if e.hp>0 and e.p.distance_to(pos)<pulse_radius():
+            e.mode="stun"
+            e.left=1.85
+            e.flash=.15
+func tick_effects(dt):
+    recovery-=dt
+    lock-=dt
+    slash-=dt
+    chain-=dt
+    inv-=dt
+    cooldown-=dt
+    emp-=dt
+func combat(dt):
+    interval-=dt
+    tick_effects(dt)
+    if roll_buffer>0 and roll():roll_buffer=0
+    if dash>0:
+        pos=clip(pos+dash_dir*520*min(dash,dt))
+        dash-=dt
+    elif attack_buffer>0 or attack_id>=0 or Input.is_physical_key_pressed(KEY_SPACE):
+        if strike():attack_buffer=0
+    var count=drones.size()
+    for e in drones:
+        if e.hp<=0:continue
+        e.flash-=dt
+        e.left-=dt
+        match e.mode:
+            "orbit":
+                var theta=wave*1.7+turn*(.43 if wave<4 else (-.77 if wave<6 else 1.13))+TAU*e.slot/count
+                var goal=clip(pos+Vector2.from_angle(theta)*145)
+                if goal.distance_to(pos)<110:
+                    goal=clip(pos+Vector2.from_angle(theta+PI)*145)
+                e.p=e.p.move_toward(goal,155*dt)
+            "warn":
+                if e.left<=0:
+                    e.mode="rush"
+                    e.evaded=false
+                    e.hit=false
+                    e.left=cfg.travel/cfg.rush_speed
+            "rush":
+                var next=e.p+e.v*cfg.rush_speed*minf(dt,maxf(0,e.left+dt))
+                e.p=clip(next)
+                if not e.p.is_equal_approx(next):e.left=0
+                if pos.distance_to(e.p)<cfg.hit_radius and not e.evaded and not e.hit:
+                    if cooldown>cfg.cool-cfg.immune:
+                        evades+=1
+                        e.evaded=true
+                    elif inv<=0:
+                        hp=maxi(0,hp-cfg.damage)
+                        inv=.48
+                        pos=clip(pos+e.v*12)
+                        e.hit=true
+                        beep(95)
+                if e.left<=0:
+                    e.mode="wait"
+                    e.left=cfg.recover
+            _:
+                if e.left<=0:e.mode="orbit"
+    if interval<=0:
+        for j in count:
+            var e=drones[(turn+j)%count]
+            if e.hp<=0 or e.mode!="orbit" or pos.distance_to(e.p)>180:continue
+            e.mode="warn"
+            e.left=cfg.wind[wave-1]
+            var lead=velocity.limit_length(cfg.speed)*(.16 if wave>=4 else .05)
+            e.v=e.p.direction_to(clip(pos+lead))
+            if e.v==Vector2.ZERO:e.v=Vector2.RIGHT
+            turn+=j+1
+            interval=cfg.spacing+(.17 if wave<3 else -.16)
+            beep(830)
+            break
+    if hp<=0:state="FAIL"
+    elif drones.all(func(e):return e.hp<=0):
+        if wave==cfg.waves.size():state="WIN"
+        else:
+            gap=cfg.gap
+            dash=0
+            slash=0
+            freeze=0
+            recovery=0
+            chain=0
+            lock=0
+            attack_buffer=0
+            roll_buffer=0
+    if state!="play":release()
+func button_radius(i):return (38 if i==0 else 29)+(size_index-1)*4
+func button_pos(i):
+    var v=[Vector2(565,290),Vector2(466,294),Vector2(466,222)][i]
+    return Vector2(640-v.x if right else v.x,v.y-(40 if high else 0))
+func show_fight():
+    if state!="play":
+        tag(84,123,472,(words.INTRO[lang]%[total_goal,cfg.waves.size()] if state=="INTRO" else words[state][lang]+"   %.1f s"%time))
+        tag(122,174,396,words.TIP[lang] if state=="INTRO" else "%s %d    %s %d"%[words.DMG[lang],cfg.hp-hp,words.EVADE[lang],evades])
+        tag(222,224,196,words.START[lang] if state=="INTRO" else words.AGAIN[lang])
+        return
+    var v=pos-cam
+    for e in drones:
+        if e.hp<=0:continue
+        var q=e.p-cam
+        if e.mode=="warn":
+            var end=rush_endpoint(e.p,e.v)-cam
+            draw_line(q,end,Color("ff32585a"),cfg.hit_radius*2)
+            draw_circle(q,cfg.hit_radius,Color("ff32585a"),true)
+            draw_circle(end,cfg.hit_radius,Color("ff32585a"),true)
+            draw_line(q,end,Color("ff3457"),3)
+        q.y-=22
+        draw_circle(q+Vector2(0,22),17,Color("06101a88"))
+        for side in [-1,1]:
+            var wing=q+Vector2(19*side,0)
+            draw_circle(wing,11,Color("132839"))
+            draw_arc(wing,9,0,TAU,20,Color("8bb8c9"),2,true)
+            draw_line(wing-Vector2(6,0).rotated(elapsed*20),wing+Vector2(6,0).rotated(elapsed*20),Color("d2e7f0"),2,true)
+        draw_colored_polygon(PackedVector2Array([q+Vector2(-13,-10),q+Vector2(13,-10),q+Vector2(18,0),q+Vector2(10,13),q+Vector2(-10,13),q+Vector2(-18,0)]),Color.WHITE if e.flash>0 else Color("50677c"))
+        draw_rect(Rect2(q-Vector2(9,4),Vector2(18,8)),Color("07111f"))
+        draw_circle(q,4+sin(elapsed*8)*1.2,Color.CYAN if e.mode=="stun" else Color("ff335a"))
+        draw_line(q+Vector2(-10,-7),q+Vector2(10,-7),Color("cadce4"),2,true)
+        draw_rect(Rect2(q-Vector2(15,21),Vector2(e.hp,3)),Color.SALMON)
+    if slash>0:
+        var origin=v-Vector2(0,19)
+        var a=aim.angle()-1.4+(1-slash/.18)*1.1
+        draw_arc(origin,58,a,a+1.8,32,Color("78eaff42"),11,true)
+        draw_arc(origin,59,a,a+1.8,32,Color.GOLD if combo==2 else Color("afffff"),3,true)
+        for i in 6:
+            var spark=origin+Vector2.from_angle(a+i*.32)*58
+            draw_line(spark,spark+Vector2.from_angle(a+i*.32)*((1-slash/.18)*17+4),Color("ffe2a0"),2,true)
+    if inv>0:draw_arc(v-Vector2(0,19),28,0,TAU,40,Color.CYAN,2)
+    if emp>cfg.skill-.34:draw_arc(v,pulse_radius(),0,TAU,64,Color.CYAN,3)
+    for d in drops:
+        var q=d.p-cam
+        draw_circle(q,15,Color("54edbf45"))
+        draw_arc(q,13,0,TAU,20,Color("6afad0"),2,true)
+        draw_colored_polygon(PackedVector2Array([q+Vector2(0,-9),q+Vector2(8,0),q+Vector2(0,9),q+Vector2(-8,0)]),Color("afffe5"))
+    tag(12,12,196,"HP %d   %s %d/%d"%[hp,words.DOWN[lang],total,total_goal])
+    draw_rect(Rect2(22,45,176*clampf(float(hp)/cfg.hp,0,1),3),Color("5be6ac"))
+    tag(214,12,208,"WAVE %d / %d   %.1f s"%[wave,cfg.waves.size(),time])
+    tag(432,12,94,"%s %d"%[words.GEAR[lang],inventory.size()])
+    if loot_notice>0:tag(205,65,230,words.LOOT[lang])
+    if gap>0:tag(204,117,232,"WAVE %d     %d"%[wave+1,ceil(gap)])
+    if recovery>0:draw_arc(v,18,0,TAU*min(1,recovery/.34),20,Color.ORANGE,3)
+    for i in 3:
+        var q=button_pos(i)
+        var wait=[0,cooldown,emp][i]
+        draw_circle(q,button_radius(i)+3,Color("081321b5"))
+        draw_circle(q,button_radius(i),Color("153048ef"))
+        draw_arc(q,button_radius(i),0,TAU,50,Color("a9def2") if wait<=0 else Color("577582"),2,true)
+        if wait>0:
+            draw_arc(q,button_radius(i)-5,-PI/2,-PI/2+TAU*(1-clampf(wait/(cfg.cool if i==1 else cfg.skill),0,1)),36,Color("65efd5"),3,true)
+        draw_string(font,q+Vector2(-28,6),("%.1f"%wait) if wait>0 else words[["HIT","ROLL","EMP"][i]][lang],HORIZONTAL_ALIGNMENT_CENTER,56,14,Color.CYAN)
+
+func draw_gear():
+    draw_rect(Rect2(0,0,640,360),Color("07111ef5"))
+    tag(100,20,440,words.GEAR[lang]+" / "+words.SELECT[lang])
+    tag(90,65,210,words.WEAPON[lang])
+    tag(340,65,210,"LUMI")
+    for i in inventory.size():
+        var id=inventory[i]
+        var name=words[id.to_upper()][lang]
+        for slot in ["weapon","lumi"]:
+            var x=90 if slot=="weapon" else 340
+            tag(x,107+i*75,210,name+(" ✓" if equipped[slot]==id else ""))
+            var bonus=cfg.parts[id][slot]
+            draw_string(font,Vector2(x,165+i*75),("DMG" if slot=="weapon" else "EMP") +" +%d%%"%roundi((bonus-1)*100),HORIZONTAL_ALIGNMENT_CENTER,210,14,Color("adc9e1"))
+    if inventory.is_empty():tag(126,144,388,words.EMPTY[lang])
+    tag(200,292,240,words.DONE[lang])
+
+
+===== combat/config.json =====
+{
+  "tile": 32,
+  "speed": 156,
+  "dead": 0.12,
+  "spawn": [
+    608,
+    345
+  ],
+  "bounds": [
+    362,
+    236,
+    854,
+    532
+  ],
+  "walls": [
+    [
+      125,
+      0,
+      468,
+      229
+    ],
+    [
+      733,
+      0,
+      1054,
+      229
+    ],
+    [
+      1054,
+      0,
+      1152,
+      317
+    ],
+    [
+      461,
+      0,
+      494,
+      218
+    ],
+    [
+      711,
+      0,
+      742,
+      218
+    ]
+  ],
+  "camera": [
+    320,
+    190
+  ],
+  "sprite": [
+    48,
+    56
+  ],
+  "stride": 10,
+  "hp": 100,
+  "drone": 30,
+  "damage": 10,
+  "combo": [
+    10,
+    10,
+    16
+  ],
+  "delay": [
+    0.29,
+    0.32,
+    1.06
+  ],
+  "reach": 76,
+  "warning": 0.68,
+  "immune": 0.25,
+  "cool": 0.8,
+  "skill": 5,
+  "radius": 122,
+  "spawns": [
+    [
+      405,
+      291
+    ],
+    [
+      807,
+      272
+    ],
+    [
+      628,
+      490
+    ],
+    [
+      400,
+      490
+    ]
+  ],
+  "waves": [
+    1,
+    2,
+    3,
+    3,
+    3,
+    4
+  ],
+  "gap": 1.2,
+  "spacing": 1.55,
+  "recover": 1.05,
+  "wind": [
+    0.86,
+    0.82,
+    0.76,
+    0.72,
+    0.68,
+    0.64
+  ],
+  "rush_speed": 490,
+  "travel": 260,
+  "buffer": 0.18,
+  "hit_radius": 32,
+  "parts": {
+    "coil": {
+      "weapon": 1.25,
+      "lumi": 1.15
+    },
+    "lens": {
+      "weapon": 1.1,
+      "lumi": 1.35
+    }
+  }
+}
+
+===== combat/strings.csv =====
+keys,ko,en
+BAY,서울 · 07 정비소,SEOUL / BAY 07
+ROAD,서쪽 교차로,West crossing
+EAST,동쪽 골목,East alley
+GUIDE,왼쪽 스틱 또는 방향키로 이동,Move with the left stick or WASD
+ROTATE,가로로 돌려 주세요,Rotate to landscape
+SIZE,크기,Size
+SIDE,좌우 전환,Swap side
+HEIGHT,높이,Height
+DONE,완료,Done
+FIGHT,정비소 방어,Defend Bay 07
+INTRO,정전이다! 드론 %d대 · %d차 공격,Blackout! %d drones · %d waves
+TIP,붉은 경로를 피하고 멈춘 적에게 3연타!,Dodge red lanes. Strike three times during recovery!
+START,전투 시작,Start
+HIT,공격,Hit
+ROLL,회피,Dodge
+EMP,방전,Pulse
+WIN,정비소 방어 성공,Bay secured
+FAIL,정비복 전력 소진,Power depleted
+AGAIN,다시 도전,Retry
+HELP,공격 길게 · 회피 · 방전으로 주변 기절,Hold attack · Dodge · Pulse stuns nearby drones
+DOWN,격파,Down
+EVADE,회피 성공,Dodged
+DMG,받은 피해,Damage taken
+GEAR,부품,Parts
+SELECT,장착 위치 선택,Choose slot
+WEAPON,충격봉,Baton
+COIL,전력 코일,Power coil
+LENS,집속 렌즈,Focus lens
+LOOT,부품 획득! 상단 부품 버튼,Part recovered! Open Parts
+EMPTY,드론을 격파하고 부품에 접근하세요,Defeat drones and approach parts
+MOTHER,엄마의 마지막 신호가 이 정비소에서 끊겼다.,Mom's signal vanished inside this garage.
+SCAN,LUMI가 숨은 출구를 찾았습니다.,LUMI located a hidden exit.
+
+
+===== combat/test.gd =====
+extends SceneTree
+func _initialize():call_deferred("check")
+func check():
+    var m=load("res://main.tscn").instantiate()
+    root.add_child(m)
+    var results=FileAccess.open("res://results.csv",FileAccess.WRITE)
+    results.store_line("trial,delay_frames,result,seconds,hp")
+    var wins=0
+    var unfinished=0
+    for trial in 100:
+        seed(2187+trial)
+        m.reset()
+        var frame=0
+        while m.state=="play" and frame<7200:
+            if frame>=trial:m.attack_id=1
+            m._physics_process(1.0/60)
+            frame+=1
+        if m.state=="WIN":wins+=1
+        elif m.state!="FAIL":unfinished+=1
+        results.store_line("%d,%d,%s,%.3f,%d"%[trial+1,trial,m.state,frame/60.0,m.hp])
+    results.close()
+    print("Stationary wins ",wins," of 100, unfinished ",unfinished)
+    quit(1 if wins>10 or unfinished>0 else 0)
+
+
+===== combat/active.gd =====
+extends SceneTree
+func _initialize():call_deferred("check")
+func check():
+    var m=load("res://main.tscn").instantiate()
+    root.add_child(m)
+    var results=FileAccess.open("res://active.csv",FileAccess.WRITE)
+    results.store_line("trial,reaction_frames,result,seconds,hp")
+    for trial in 30:
+        m.reset()
+        var frame=0
+        var reaction=7+trial
+        while m.state=="play" and frame<7200:
+            if frame%reaction==0:
+                var target=null
+                var near=9999
+                var danger=false
+                for e in m.drones:
+                    if e.hp<=0:continue
+                    if e.mode=="warn" and e.left<.32:danger=true
+                    var d=e.p.distance_to(m.pos)
+                    if d<near:
+                        near=d
+                        target=e
+                m.attack_id=-1
+                m.stick=Vector2.ZERO
+                if target and m.gap<=0:
+                    var v=m.pos.direction_to(target.p)
+                    if near>45:m.stick=v
+                    if near<67:m.attack_id=1
+                    if near<100 and m.emp<=0:m.pulse()
+                    elif danger and m.cooldown<=0:
+                        m.heading=v.orthogonal()
+                        m.roll()
+            m._physics_process(1.0/60)
+            frame+=1
+        results.store_line("%d,%d,%s,%.3f,%d"%[trial+1,reaction,m.state,frame/60.0,m.hp])
+    results.close()
+    quit()
+
+
+===== combat/regression.gd =====
+extends SceneTree
+var failures=0
+func _initialize():call_deferred("check")
+func expect(ok,label):
+    if not ok:
+        failures+=1
+        printerr("FAIL ",label)
+    else:print("PASS ",label)
+func touch(m,i,pos,pressed=true):
+    var e=InputEventScreenTouch.new()
+    e.index=i
+    e.position=pos
+    e.pressed=pressed
+    m._input(e)
+func check():
+    var m=load("res://main.tscn").instantiate()
+    root.add_child(m)
+    m.reset()
+    touch(m,1,m.center()+Vector2(25,0))
+    touch(m,2,m.button_pos(0))
+    expect(m.finger==1 and m.attack_id==2 and m.stick.x>0,"dual touch")
+    touch(m,2,m.button_pos(0),false)
+    expect(m.attack_id==-1 and m.finger==1,"independent release")
+    touch(m,1,m.center(),false)
+    expect(m.stick==Vector2.ZERO and m.finger==-1,"move release")
+    m.reset()
+    m.lock=.10
+    m.request_attack()
+    expect(m.attack_buffer>0,"attack queued")
+    for i in 9:m._physics_process(1.0/60)
+    expect(m.slash>0 and m.attack_buffer==0,"attack buffer fired")
+    m.reset()
+    m.cooldown=.10
+    m.request_roll()
+    for i in 9:m._physics_process(1.0/60)
+    expect(m.dash>0 and m.roll_buffer==0,"dodge buffer fired")
+    m.reset()
+    m.gap=1.2
+    m.recovery=.1
+    m.stick=Vector2(.2,0)
+    var p=m.pos
+    m._physics_process(1.0/60)
+    expect(m.pos.x>p.x,"deadzone before slowdown and gap movement")
+    m.reset()
+    expect(not m.equip("coil","weapon"),"cannot equip unowned")
+    m.drones[0].p=m.pos+Vector2(25,0)
+    m.drones[0].hp=1
+    m.strike()
+    m.collect_drops()
+    expect(m.inventory==["coil"],"real kill drop pickup")
+    expect(m.equip("coil","weapon") and m.weapon_multiplier()>1,"weapon effect")
+    expect(m.equip("coil","lumi") and m.equipped.weapon=="" and m.pulse_radius()>m.cfg.radius,"move part slot")
+    expect(m.equip("coil","lumi") and m.pulse_radius()==m.cfg.radius,"unequip")
+    m.reset()
+    expect(m.inventory.is_empty() and m.equipped.lumi=="","retry clean")
+    m.total=2
+    m.drones[0].p=m.pos+Vector2(20,0)
+    m.drones[0].hp=1
+    m.strike()
+    m.collect_drops()
+    touch(m,3,Vector2(470,30))
+    touch(m,4,Vector2(425,120))
+    expect(m.gear and m.equipped.lumi=="lens" and m.pulse_radius()>160,"lens via touch")
+    touch(m,4,Vector2(175,120))
+    expect(m.equipped.lumi=="" and m.equipped.weapon=="lens","touch transfer")
+    touch(m,4,Vector2(320,310))
+    expect(not m.gear,"gear resume")
+    var file=FileAccess.open("user://regression.csv",FileAccess.WRITE)
+    file.store_line("mode,trial,result,seconds,hp")
+    for mode in ["hold_move","walk_only","no_dodge_pulse"]:
+        for trial in 30:
+            m.reset()
+            var frame=0
+            while m.state=="play" and frame<7200:
+                if frame<trial:
+                    m._physics_process(1.0/60)
+                    frame+=1
+                    continue
+                if mode=="walk_only":
+                    var theta=float(frame)*.023+trial*.21
+                    var goal=Vector2(608,380)+Vector2(cos(theta)*180,sin(theta)*110)
+                    m.stick=m.pos.direction_to(goal)
+                else:
+                    var target=null
+                    var near=9999.0
+                    for e in m.drones:
+                        if e.hp>0 and m.pos.distance_to(e.p)<near:
+                            target=e
+                            near=m.pos.distance_to(e.p)
+                    m.stick=m.pos.direction_to(target.p) if target and near>47 else Vector2.ZERO
+                    m.attack_id=2 if mode=="hold_move" or near<67 else -1
+                m._physics_process(1.0/60)
+                frame+=1
+            file.store_line("%s,%d,%s,%.3f,%d"%[mode,trial,m.state,frame/60.0,m.hp])
+    file.close()
+    print("regression data: ",ProjectSettings.globalize_path("user://regression.csv"))
+    quit(1 if failures else 0)
+
+
+===== combat/index.html =====
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<title>ORIGIN 2187 · District 07</title>
+		<style>
+html, body, #canvas {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+body {
+	color: white;
+	background-color: black;
+	overflow: hidden;
+	touch-action: none;
+}
+
+#canvas {
+	display: block;
+}
+
+#canvas:focus {
+	outline: none;
+}
+
+#status, #status-splash, #status-progress {
+	position: absolute;
+	left: 0;
+	right: 0;
+}
+
+#status, #status-splash {
+	top: 0;
+	bottom: 0;
+}
+
+#status {
+	background-color: #242424;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	visibility: hidden;
+}
+
+#status-splash {
+	max-height: 100%;
+	max-width: 100%;
+	margin: auto;
+}
+
+#status-splash.show-image--false {
+	display: none;
+}
+
+#status-splash.fullsize--true {
+	height: 100%;
+	width: 100%;
+	object-fit: contain;
+}
+
+#status-splash.use-filter--false {
+	image-rendering: pixelated;
+}
+
+#status-progress, #status-notice {
+	display: none;
+}
+
+#status-progress {
+	bottom: 10%;
+	width: 50%;
+	margin: 0 auto;
+}
+
+#status-notice {
+	background-color: #5b3943;
+	border-radius: 0.5rem;
+	border: 1px solid #9b3943;
+	color: #e0e0e0;
+	font-family: 'Noto Sans', 'Droid Sans', Arial, sans-serif;
+	line-height: 1.3;
+	margin: 0 2rem;
+	overflow: hidden;
+	padding: 1rem;
+	text-align: center;
+	z-index: 1;
+}
+		</style>
+		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
+	</head>
+	<body>
+		<canvas id="canvas">
+			Your browser does not support the canvas tag.
+		</canvas>
+
+		<noscript>
+			Your browser does not support JavaScript.
+		</noscript>
+
+		<div id="status">
+			<img id="status-splash" class="show-image--true fullsize--true use-filter--true" src="index.png" alt="">
+			<progress id="status-progress"></progress>
+			<div id="status-notice"></div>
+		</div>
+
+		<script>
+function retryGame(){
+ const panel=document.getElementById('status');
+ if(!panel||document.getElementById('retry'))return;
+ panel.style.visibility='visible';
+ const btn=document.createElement('button');
+ btn.id='retry';
+ btn.style.cssText='position:fixed;bottom:12%;z-index:99;font-size:18px;background:#78ffda;color:#071827;border:0;border-radius:12px;padding:13px 28px';
+ btn.textContent='다시 시도 / Retry';
+ btn.onclick=()=>location.reload();
+ panel.append(btn);
+}
+window.addEventListener('unhandledrejection',retryGame);
+setTimeout(retryGame,60000);
+</script>
+<script src="index.js?v=ac86609e1dda43" onerror="retryGame()"></script>
+		<script>
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":1327968,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_THREADS_ENABLED = false;
+// Fetch exactly the Godot release WASM, split for the hosting transport.
+const nativeFetch=window.fetch.bind(window);
+const BUILD="ac86609e1dda43";
+let runtime;
+window.fetch=function(resource,options){
+ if(typeof resource==="string" && resource.endsWith("index.pck"))return nativeFetch(resource+"?v="+BUILD,options);
+ if(typeof resource!=="string" || !resource.endsWith("index.wasm"))return nativeFetch(resource,options);
+ runtime??=Promise.all(Array.from({length:18},async(_,i)=>{
+  const path="./runtime"+String(i).padStart(2,"0");
+  const response=await nativeFetch(path+"?v="+BUILD,{signal:AbortSignal.timeout(45000)});
+  if(!response.ok)throw Error("Godot download error "+response.status);
+  return response.blob();
+ })).then(parts=>new Response(new Blob(parts).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+ return runtime.then(bytes=>new Response(bytes,{headers:{"Content-Type":"application/wasm"}}))
+};
+const engine = new Engine(GODOT_CONFIG);
+
+(function () {
+	const statusOverlay = document.getElementById('status');
+	const statusProgress = document.getElementById('status-progress');
+	const statusNotice = document.getElementById('status-notice');
+
+	let initializing = true;
+	let statusMode = '';
+
+	function setStatusMode(mode) {
+		if (statusMode === mode || !initializing) {
+			return;
+		}
+		if (mode === 'hidden') {
+			statusOverlay.remove();
+			initializing = false;
+			return;
+		}
+		statusOverlay.style.visibility = 'visible';
+		statusProgress.style.display = mode === 'progress' ? 'block' : 'none';
+		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
+		statusMode = mode;
+	}
+
+	function setStatusNotice(text) {
+		while (statusNotice.lastChild) {
+			statusNotice.removeChild(statusNotice.lastChild);
+		}
+		const lines = text.split('\n');
+		lines.forEach((line) => {
+			statusNotice.appendChild(document.createTextNode(line));
+			statusNotice.appendChild(document.createElement('br'));
+		});
+	}
+
+	function displayFailureNotice(err) {
+		retryGame(); console.error(err);
+		if (err instanceof Error) {
+			setStatusNotice(err.message);
+		} else if (typeof err === 'string') {
+			setStatusNotice(err);
+		} else {
+			setStatusNotice('An unknown error occurred.');
+		}
+		setStatusMode('notice');
+		initializing = false;
+	}
+
+	const missing = Engine.getMissingFeatures({
+		threads: GODOT_THREADS_ENABLED,
+	});
+
+	if (missing.length !== 0) {
+		if (GODOT_CONFIG['serviceWorker'] && GODOT_CONFIG['ensureCrossOriginIsolationHeaders'] && 'serviceWorker' in navigator) {
+			let serviceWorkerRegistrationPromise;
+			try {
+				serviceWorkerRegistrationPromise = navigator.serviceWorker.getRegistration();
+			} catch (err) {
+				serviceWorkerRegistrationPromise = Promise.reject(new Error('Service worker registration failed.'));
+			}
+			// There's a chance that installing the service worker would fix the issue
+			Promise.race([
+				serviceWorkerRegistrationPromise.then((registration) => {
+					if (registration != null) {
+						return Promise.reject(new Error('Service worker already exists.'));
+					}
+					return registration;
+				}).then(() => engine.installServiceWorker()),
+				// For some reason, `getRegistration()` can stall
+				new Promise((resolve) => {
+					setTimeout(() => resolve(), 2000);
+				}),
+			]).then(() => {
+				// Reload if there was no error.
+				window.location.reload();
+			}).catch((err) => {
+				console.error('Error while registering service worker:', err);
+			});
+		} else {
+			// Display the message as usual
+			const missingMsg = 'Error\nThe following features required to run Godot projects on the Web are missing:\n';
+			displayFailureNotice(missingMsg + missing.join('\n'));
+		}
+	} else {
+		setStatusMode('progress');
+		engine.startGame({
+			'onProgress': function (current, total) {
+				if (current > 0 && total > 0) {
+					statusProgress.value = current;
+					statusProgress.max = total;
+				} else {
+					statusProgress.removeAttribute('value');
+					statusProgress.removeAttribute('max');
+				}
+			},
+		}).then(() => {
+			setStatusMode('hidden');
+		}, displayFailureNotice);
+	}
+}());
+		</script>
+	</body>
+</html>
+
+
+
+===== combat/sprite.cjs =====
+let b=Buffer.alloc(24*4*28*4*4),colors='0a1023 182b41 345270 7999ad 2a1b31 5c3041 a75238 f6ab70 ffdb99 d43c20 ff8127 ffe692 75ffe7 ffffff 158ea2'.split(' ')
+for(let row=0;row<4;row++)for(let col=0;col<4;col++){
+let direction=[0,1,0,-1][col], side=row===1||row===3, back=row===2
+function r(x,y,w,h,c){for(let i=x;i<x+w;i++)for(let j=y;j<y+h;j++){
+let pos=4*((row*28+j)*96+col*24+(row===3?23-i:i))
+b.writeUInt32BE(parseInt(colors[c]+'ff',16),pos)}}
+let bob=Math.abs(direction)
+for(let i of [-1,1]){
+let l=side?10+direction*3*i:10+i*3,h=side?0:direction*i
+r(l-1,19+h,6,7,0);r(l,20+h,4,3,2);r(l,21+h,4,1,3);r(l,24+h,4,1,1);r(l+(side?3:0),24+h,2,1,9)}
+r(5,13-bob,14,8,0);r(7,14-bob,10,6,9);r(8,15-bob,8,4,10)
+r(9,14-bob,6,7,1);r(8,19-bob,8,1,3);r(9,19-bob,2,2,7)
+for(let i of [-1,1]){let x=side?10-i*direction*3:10+i*6,y=14-bob+i*direction;r(x-1,y,5,7,0);r(x,y,3,4,9);r(x,y,3,2,10);r(x,y+5,3,1,3)}
+r(6,12-bob,12,3,0);r(6,12-bob,12,2,9);r(10,13-bob,7,1,11)
+if(back||side){let x=side?4:8;r(x,14-bob,side?4:8,7,0);r(x+1,15-bob,side?2:6,5,2);r(x+1,16-bob,side?2:5,1,12)}
+r(5,4-bob,14,8,0);r(7,2-bob,10,11,0);r(6,3-bob,12,8,4);r(7,2-bob,7,1,5);r(8,3-bob,9,2,5);r(5,4-bob,5,1,6);r(8,1-bob,4,2,0);r(12,4-bob,4,1,6)
+if(!back){let x=side?12:7;r(x,7-bob,10-(side?3:0),5,7);r(x,7-bob,side?7:10,3,1);r(x+1,8-bob,side?6:8,1,12);r(x+2,8-bob,2,1,13);r(x+3,11-bob,3,1,8)}
+let ear=side?8:4;r(ear,6-bob,4,6,0);r(ear+1,7-bob,2,4,10);r(ear+1,8-bob,2,1,11)
+// Ceramic helmet, illuminated ear radio, shoulder plates and mechanic harness.
+r(6,4-bob,12,2,2);r(8,2-bob,8,2,3);r(7,3-bob,10,1,11)
+r(10,2-bob,3,4,9);r(11,2-bob,1,4,10)
+r(ear,5-bob,1,5,3);r(ear,3-bob,1,2,12)
+if(!back){r(side?12:7,6-bob,side?7:10,1,3);r(side?16:14,8-bob,1,2,13)}
+else{r(8,8-bob,8,2,1);r(10,8-bob,4,1,12)}
+r(7,12-bob,10,2,9);r(8,12-bob,6,1,10)
+r(5,13-bob,4,2,3);r(15,13-bob,4,2,3)
+r(9,18-bob,6,2,0);r(11,18-bob,2,1,11)
+r(9,15-bob,4,1,12);r(14,17-bob,2,3,6)
+if(side){r(2,13-bob,6,2,9);r(1,14-bob+direction,3,1,10)}
+}
+process.stdout.write(b)
+
+
+===== validation.log =====
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+Stationary wins 0 of 100, unfinished 0
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+PASS dual touch
+PASS independent release
+PASS move release
+PASS attack queued
+PASS attack buffer fired
+PASS dodge buffer fired
+PASS deadzone before slowdown and gap movement
+PASS cannot equip unowned
+PASS real kill drop pickup
+PASS weapon effect
+PASS move part slot
+PASS unequip
+PASS retry clean
+PASS lens via touch
+PASS touch transfer
+PASS gear resume
+regression data: user://regression.csv
+
+
+===== logs/results.csv =====
+trial,delay_frames,result,seconds,hp
+1,0,FAIL,22.900,0
+2,1,FAIL,23.850,0
+3,2,FAIL,23.867,0
+4,3,FAIL,24.950,0
+5,4,FAIL,24.967,0
+6,5,FAIL,24.983,0
+7,6,FAIL,25.000,0
+8,7,FAIL,25.017,0
+9,8,FAIL,23.633,0
+10,9,FAIL,23.650,0
+11,10,FAIL,23.667,0
+12,11,FAIL,23.683,0
+13,12,FAIL,23.700,0
+14,13,FAIL,27.067,0
+15,14,FAIL,25.567,0
+16,15,FAIL,25.550,0
+17,16,FAIL,25.567,0
+18,17,FAIL,25.583,0
+19,18,FAIL,25.600,0
+20,19,FAIL,25.617,0
+21,20,FAIL,25.633,0
+22,21,FAIL,23.817,0
+23,22,FAIL,23.833,0
+24,23,FAIL,25.683,0
+25,24,FAIL,25.700,0
+26,25,FAIL,25.717,0
+27,26,FAIL,25.733,0
+28,27,FAIL,25.750,0
+29,28,FAIL,25.767,0
+30,29,FAIL,22.867,0
+31,30,FAIL,22.883,0
+32,31,FAIL,22.900,0
+33,32,FAIL,22.917,0
+34,33,FAIL,23.717,0
+35,34,FAIL,23.733,0
+36,35,FAIL,26.083,0
+37,36,FAIL,26.100,0
+38,37,FAIL,26.117,0
+39,38,FAIL,24.683,0
+40,39,FAIL,24.700,0
+41,40,FAIL,24.717,0
+42,41,FAIL,28.017,0
+43,42,FAIL,28.033,0
+44,43,FAIL,28.050,0
+45,44,FAIL,28.067,0
+46,45,FAIL,24.833,0
+47,46,FAIL,24.850,0
+48,47,FAIL,24.867,0
+49,48,FAIL,24.883,0
+50,49,FAIL,24.900,0
+51,50,FAIL,24.917,0
+52,51,FAIL,24.933,0
+53,52,FAIL,24.950,0
+54,53,FAIL,22.967,0
+55,54,FAIL,22.983,0
+56,55,FAIL,23.000,0
+57,56,FAIL,23.017,0
+58,57,FAIL,22.733,0
+59,58,FAIL,22.750,0
+60,59,FAIL,22.767,0
+61,60,FAIL,22.783,0
+62,61,FAIL,22.800,0
+63,62,FAIL,22.817,0
+64,63,FAIL,22.833,0
+65,64,FAIL,22.850,0
+66,65,FAIL,24.833,0
+67,66,FAIL,24.850,0
+68,67,FAIL,24.867,0
+69,68,FAIL,24.883,0
+70,69,FAIL,24.900,0
+71,70,FAIL,24.917,0
+72,71,FAIL,26.083,0
+73,72,FAIL,26.100,0
+74,73,FAIL,26.117,0
+75,74,FAIL,26.133,0
+76,75,FAIL,26.150,0
+77,76,FAIL,24.717,0
+78,77,FAIL,24.700,0
+79,78,FAIL,24.717,0
+80,79,FAIL,24.733,0
+81,80,FAIL,24.750,0
+82,81,FAIL,24.767,0
+83,82,FAIL,24.783,0
+84,83,FAIL,22.850,0
+85,84,FAIL,22.867,0
+86,85,FAIL,24.917,0
+87,86,FAIL,24.933,0
+88,87,FAIL,24.950,0
+89,88,FAIL,24.967,0
+90,89,FAIL,24.983,0
+91,90,FAIL,23.600,0
+92,91,FAIL,23.617,0
+93,92,FAIL,23.633,0
+94,93,FAIL,23.650,0
+95,94,FAIL,23.667,0
+96,95,FAIL,22.750,0
+97,96,FAIL,22.767,0
+98,97,FAIL,22.817,0
+99,98,FAIL,22.833,0
+100,99,FAIL,22.850,0
+
+
+===== logs/active.csv =====
+trial,reaction_frames,result,seconds,hp
+1,7,WIN,35.200,60
+2,8,WIN,35.667,60
+3,9,WIN,39.900,80
+4,10,WIN,35.600,90
+5,11,WIN,37.400,50
+6,12,WIN,37.600,90
+7,13,WIN,42.633,100
+8,14,WIN,35.083,70
+9,15,WIN,39.900,50
+10,16,WIN,37.000,70
+11,17,WIN,43.717,90
+12,18,WIN,39.783,50
+13,19,WIN,42.400,80
+14,20,WIN,58.033,100
+15,21,WIN,52.650,60
+16,22,WIN,46.067,30
+17,23,WIN,46.367,60
+18,24,WIN,43.150,40
+19,25,WIN,44.083,60
+20,26,WIN,38.350,10
+21,27,WIN,41.250,60
+22,28,WIN,40.417,40
+23,29,WIN,41.583,30
+24,30,WIN,47.933,30
+25,31,WIN,39.067,50
+26,32,WIN,45.167,40
+27,33,WIN,46.817,40
+28,34,WIN,51.933,10
+29,35,FAIL,47.200,0
+30,36,WIN,46.300,20
+
+
+===== logs/regression.csv =====
+mode,trial,result,seconds,hp
+hold_move,0,FAIL,29.683,0
+hold_move,1,FAIL,29.700,0
+hold_move,2,FAIL,26.633,0
+hold_move,3,FAIL,24.533,0
+hold_move,4,FAIL,24.550,0
+hold_move,5,FAIL,24.567,0
+hold_move,6,FAIL,24.583,0
+hold_move,7,FAIL,24.600,0
+hold_move,8,FAIL,28.383,0
+hold_move,9,FAIL,37.100,0
+hold_move,10,FAIL,37.117,0
+hold_move,11,FAIL,37.133,0
+hold_move,12,FAIL,37.150,0
+hold_move,13,FAIL,39.600,0
+hold_move,14,FAIL,39.617,0
+hold_move,15,FAIL,39.633,0
+hold_move,16,FAIL,39.650,0
+hold_move,17,WIN,40.233,10
+hold_move,18,WIN,40.250,10
+hold_move,19,FAIL,34.217,0
+hold_move,20,FAIL,39.750,0
+hold_move,21,FAIL,39.767,0
+hold_move,22,FAIL,39.783,0
+hold_move,23,WIN,40.383,10
+hold_move,24,FAIL,34.217,0
+hold_move,25,FAIL,34.233,0
+hold_move,26,FAIL,34.250,0
+hold_move,27,FAIL,34.317,0
+hold_move,28,FAIL,34.333,0
+hold_move,29,FAIL,34.350,0
+walk_only,0,FAIL,93.317,0
+walk_only,1,FAIL,110.533,0
+walk_only,2,FAIL,57.267,0
+walk_only,3,FAIL,71.767,0
+walk_only,4,FAIL,74.600,0
+walk_only,5,FAIL,77.500,0
+walk_only,6,FAIL,77.517,0
+walk_only,7,FAIL,68.733,0
+walk_only,8,FAIL,71.667,0
+walk_only,9,FAIL,56.667,0
+walk_only,10,FAIL,71.433,0
+walk_only,11,FAIL,68.433,0
+walk_only,12,FAIL,65.600,0
+walk_only,13,FAIL,80.917,0
+walk_only,14,FAIL,80.683,0
+walk_only,15,FAIL,74.800,0
+walk_only,16,FAIL,71.917,0
+walk_only,17,FAIL,72.250,0
+walk_only,18,FAIL,60.500,0
+walk_only,19,FAIL,54.567,0
+walk_only,20,FAIL,54.450,0
+walk_only,21,FAIL,89.450,0
+walk_only,22,FAIL,89.617,0
+walk_only,23,FAIL,101.350,0
+walk_only,24,FAIL,106.917,0
+walk_only,25,FAIL,89.517,0
+walk_only,26,FAIL,68.933,0
+walk_only,27,FAIL,57.233,0
+walk_only,28,FAIL,54.100,0
+walk_only,29,FAIL,54.117,0
+no_dodge_pulse,0,FAIL,30.517,0
+no_dodge_pulse,1,FAIL,30.533,0
+no_dodge_pulse,2,FAIL,30.550,0
+no_dodge_pulse,3,WIN,31.283,10
+no_dodge_pulse,4,WIN,31.283,10
+no_dodge_pulse,5,WIN,31.300,10
+no_dodge_pulse,6,FAIL,31.317,0
+no_dodge_pulse,7,WIN,31.350,10
+no_dodge_pulse,8,WIN,31.367,10
+no_dodge_pulse,9,WIN,31.383,10
+no_dodge_pulse,10,FAIL,31.367,0
+no_dodge_pulse,11,FAIL,31.400,0
+no_dodge_pulse,12,FAIL,31.400,0
+no_dodge_pulse,13,WIN,31.450,10
+no_dodge_pulse,14,WIN,31.467,10
+no_dodge_pulse,15,WIN,31.483,10
+no_dodge_pulse,16,WIN,31.450,10
+no_dodge_pulse,17,WIN,31.467,10
+no_dodge_pulse,18,WIN,31.483,10
+no_dodge_pulse,19,WIN,36.983,30
+no_dodge_pulse,20,WIN,37.000,30
+no_dodge_pulse,21,WIN,37.017,30
+no_dodge_pulse,22,WIN,37.033,30
+no_dodge_pulse,23,WIN,37.033,30
+no_dodge_pulse,24,WIN,37.050,30
+no_dodge_pulse,25,WIN,37.067,30
+no_dodge_pulse,26,WIN,37.083,30
+no_dodge_pulse,27,WIN,37.100,30
+no_dodge_pulse,28,WIN,37.117,30
+no_dodge_pulse,29,WIN,37.133,30
+

@@ -1,0 +1,9 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ORIGIN 2187 검토 자료</title>
+<style>body{background:#081626;color:#dbeaff;max-width:850px;margin:auto;padding:20px;font:16px system-ui}button{background:#81f5db;border:0;border-radius:10px;padding:15px;font-weight:bold;font-size:16px}textarea{width:100%;height:68vh;background:#0d2236;color:white;border:1px solid #486676;font-size:15px}a{color:#81f5db}</style>
+<h2>ORIGIN 2187 · Claude 검토 자료</h2><p>검토 요청문, 코드 전문과 220회 전투 기록을 함께 복사합니다.</p>
+<button disabled>전체 복사</button>　<a href="review.txt">원본 열기</a><p id="msg"></p><textarea readonly></textarea>
+<script>
+const b=document.querySelector('button'),t=document.querySelector('textarea');
+fetch('review.txt',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.text()}).then(v=>{t.value=v;b.disabled=false}).catch(()=>msg.textContent='원본 열기를 이용해 주세요.');
+b.onclick=async()=>{try{await navigator.clipboard.writeText(t.value);msg.textContent='복사했습니다. Claude에 붙여넣어 주세요.'}catch{t.select();msg.textContent='선택된 내용을 복사해 주세요.'}}
+</script></html>
